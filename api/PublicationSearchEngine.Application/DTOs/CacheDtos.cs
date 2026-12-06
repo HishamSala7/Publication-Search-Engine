@@ -13,6 +13,7 @@ public class OpenAlexWorksCacheDto
 public class OpenAlexWorksCacheKeyDto
 {
     public string? OpenAlexAuthorId { get; set; }
+    public List<string> OpenAlexAuthorIds { get; set; } = [];
     public string? StartDate { get; set; }
     public string? EndDate { get; set; }
     public List<string> FieldIds { get; set; } = [];
@@ -96,5 +97,34 @@ public class OpenAlexAuthorGraphCacheKeyDto
 
 public class OpenAlexAuthorGroupedGraphCacheDto
 {
+    public List<OpenAlexAuthorGraphItemDto> Items { get; set; } = [];
+}
+
+public class OpenAlexInstitutionResearchersCacheKeyDto
+{
+    public List<string> InstitutionIds { get; set; } = [];
+}
+
+public class OpenAlexInstitutionResearchersCacheDto
+{
+    public List<OpenAlexAuthorDetail> Authors { get; set; } = [];
+    public int TotalCount { get; set; }
+    public string? NextCursor { get; set; } = "*";
+}
+
+public class OpenAlexResearchGroupGraphCacheKeyDto
+{
+    public List<string> AuthorIds { get; set; } = [];
+    public string? StartDate { get; set; }
+    public string? EndDate { get; set; }
+    public List<string> FieldIds { get; set; } = [];
+    public List<string> SubFieldIds { get; set; } = [];
+    public List<PublicationType> Types { get; set; } = [];
+    public OpenAlexGraphMode Mode { get; set; }
+}
+
+public class OpenAlexResearchGroupGraphCacheDto
+{
+    public int TotalPublications { get; set; }
     public List<OpenAlexAuthorGraphItemDto> Items { get; set; } = [];
 }

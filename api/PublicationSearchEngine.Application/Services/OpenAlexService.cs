@@ -522,6 +522,294 @@ public class OpenAlexService
         return ResultHandler.Success(result, ResponseKeys.Success);
     }
 
+    public async Task<Result<PagedResultDto<AuthorCandidate>>> GetInstitutionResearchersAsync(
+        OpenAlexInstitutionResearchersSearchDto request,
+        CancellationToken cancellationToken
+    )
+    {
+        var institutionIds = request.OpenAlexInstitutionIds.NormalizeStringList(x =>
+            x.ExtractOpenAlexId()
+        );
+
+        if (!institutionIds.Any() || institutionIds.Count > 4)
+            return ResultHandler.BadRequest<PagedResultDto<AuthorCandidate>>(
+                ResponseKeys.BadRequest
+            );
+
+        var cacheKeyDto = new OpenAlexInstitutionResearchersCacheKeyDto
+        {
+            InstitutionIds = institutionIds,
+        };
+
+        var cacheKey = _cacheKeyBuilder.Build("openalex:institution-researchers", cacheKeyDto);
+
+        var cached =
+            await _cacheService.GetAsync<OpenAlexInstitutionResearchersCacheDto>(cacheKey)
+            ?? new OpenAlexInstitutionResearchersCacheDto();
+
+        var filters = new List<OpenAlexFilter>
+        {
+            new()
+            {
+                Attribute = "last_known_institutions.lineage",
+                Value = string.Join("|", institutionIds),
+            },
+        };
+
+        var requiredEnd = (long)request.Skip + request.Take;
+
+        while (cached.Authors.Count < requiredEnd && cached.NextCursor != null)
+        {
+            var response = await _openAlexClientService.GetPageAsync<OpenAlexAuthorDetail>(
+                OpenAlexEntities.Authors,
+                OpenAlexConsts.PerPageMaxLimit,
+                filters,
+                null,
+                null,
+                cached.NextCursor,
+                cancellationToken
+            );
+
+            if (response?.Meta == null || response.Results == null)
+                return ResultHandler.Failed<PagedResultDto<AuthorCandidate>>(ResponseKeys.Failed);
+
+            cached.Authors.AddRange(response.Results);
+
+            cached.TotalCount = response.Meta.Count;
+
+            cached.NextCursor = response.Results.Count > 0 ? response.Meta.NextCursor : null;
+
+            await _cacheService.SetAsync(cacheKey, cached, OpenAlexConsts.AuthorDetailExpiration);
+        }
+
+        var items = cached
+            .Authors.Skip(request.Skip)
+            .Take(request.Take)
+            .Select(author =>
+            {
+                var matchingInstitution = author.LastKnownInstitutions?.FirstOrDefault(
+                    institution =>
+                        institution.Lineage != null
+                        && institution.Lineage.Any(id =>
+                            institutionIds.Contains(
+                                id.ExtractOpenAlexId(),
+                                StringComparer.OrdinalIgnoreCase
+                            )
+                        )
+                );
+
+                return new AuthorCandidate
+                {
+                    OpenAlexId = author.Id.ExtractOpenAlexId() ?? string.Empty,
+                    DisplayName = author.DisplayName ?? string.Empty,
+                    Orcid = author.Orcid,
+                    Institution =
+                        matchingInstitution?.DisplayName
+                        ?? author.LastKnownInstitutions?.FirstOrDefault()?.DisplayName,
+                    WorksCount = author.WorksCount,
+                    CitedByCount = author.CitedByCount,
+                };
+            })
+            .ToList();
+
+        var result = new PagedResultDto<AuthorCandidate>
+        {
+            Items = items,
+            TotalCount = cached.TotalCount,
+        };
+
+        return ResultHandler.Success(result, ResponseKeys.Success);
+    }
+
+    public async Task<Result<List<OpenAlexResearchGroupGraphDto>>> GetResearchGroupsGraphAsync(
+        OpenAlexResearchGroupsGraphSearchDto request,
+        CancellationToken cancellationToken
+    )
+    {
+        if (request == null || !TryNormalizeGroups(request.Groups, out var groups))
+            return ResultHandler.BadRequest<List<OpenAlexResearchGroupGraphDto>>(
+                ResponseKeys.BadRequest
+            );
+
+        DateOnly? startDate = null;
+        DateOnly? endDate = null;
+
+        if (
+            (
+                !string.IsNullOrWhiteSpace(request.StartDate)
+                && !request.StartDate.TryNormalizeDate(out startDate, OpenAlexConsts.DateFormat)
+            )
+            || (
+                !string.IsNullOrWhiteSpace(request.EndDate)
+                && !request.EndDate.TryNormalizeDate(out endDate, OpenAlexConsts.DateFormat)
+            )
+            || (startDate.HasValue && endDate.HasValue && startDate > endDate)
+            || !Enum.IsDefined(request.Mode)
+        )
+            return ResultHandler.BadRequest<List<OpenAlexResearchGroupGraphDto>>(
+                ResponseKeys.BadRequest
+            );
+
+        var normalizedRequest = new OpenAlexResearchGroupsGraphSearchDto
+        {
+            StartDate = startDate?.ToString(OpenAlexConsts.DateFormat),
+            EndDate = endDate?.ToString(OpenAlexConsts.DateFormat),
+
+            OpenAlexFieldIds = request.OpenAlexFieldIds.NormalizeStringList(x =>
+                x.ExtractOpenAlexFieldId()
+            ),
+
+            OpenAlexSubFieldIds = request.OpenAlexSubFieldIds.NormalizeStringList(x =>
+                x.ExtractOpenAlexSubfieldId()
+            ),
+
+            Types = (request.Types ?? []).Distinct().Order().ToList(),
+
+            Mode = request.Mode,
+        };
+
+        var result = new List<OpenAlexResearchGroupGraphDto>();
+
+        foreach (var group in groups)
+        {
+            var graph = await GetResearchGroupGraphAsync(
+                group,
+                normalizedRequest,
+                cancellationToken
+            );
+
+            if (graph == null)
+                return ResultHandler.Failed<List<OpenAlexResearchGroupGraphDto>>(
+                    ResponseKeys.Failed
+                );
+
+            result.Add(graph);
+        }
+
+        return ResultHandler.Success(result, ResponseKeys.Success);
+    }
+
+    private static bool TryNormalizeGroups(
+        List<OpenAlexResearchGroupDto>? groups,
+        out List<OpenAlexResearchGroupDto> normalizedGroups
+    )
+    {
+        normalizedGroups = [];
+
+        if (groups == null || groups.Count < 2 || groups.Count > 4)
+            return false;
+
+        var groupKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var assignedAuthors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var group in groups)
+        {
+            if (
+                group == null
+                || string.IsNullOrWhiteSpace(group.Key)
+                || string.IsNullOrWhiteSpace(group.Name)
+                || group.OpenAlexAuthorIds == null
+            )
+                return false;
+
+            var authorIds = group.OpenAlexAuthorIds.NormalizeStringList(x => x.ExtractOpenAlexId());
+
+            if (authorIds.Count < 1 || authorIds.Count > 100 || !groupKeys.Add(group.Key.Trim()))
+                return false;
+
+            if (authorIds.Any(id => !assignedAuthors.Add(id)))
+                return false;
+
+            normalizedGroups.Add(
+                new OpenAlexResearchGroupDto
+                {
+                    Key = group.Key.Trim(),
+                    Name = group.Name.Trim(),
+                    OpenAlexAuthorIds = authorIds,
+                }
+            );
+        }
+
+        return true;
+    }
+
+    private async Task<OpenAlexResearchGroupGraphDto?> GetResearchGroupGraphAsync(
+        OpenAlexResearchGroupDto group,
+        OpenAlexResearchGroupsGraphSearchDto request,
+        CancellationToken cancellationToken
+    )
+    {
+        var cacheKeyDto = new OpenAlexResearchGroupGraphCacheKeyDto
+        {
+            AuthorIds = group.OpenAlexAuthorIds,
+            StartDate = request.StartDate,
+            EndDate = request.EndDate,
+            FieldIds = request.OpenAlexFieldIds,
+            SubFieldIds = request.OpenAlexSubFieldIds,
+            Types = request.Types,
+            Mode = request.Mode,
+        };
+
+        var cacheKey = _cacheKeyBuilder.Build("openalex:research-group-graph", cacheKeyDto);
+
+        var cached = await _cacheService.GetAsync<OpenAlexResearchGroupGraphCacheDto>(cacheKey);
+
+        if (cached == null)
+        {
+            var searchRequest = new OpenAlexWorksSearchDto
+            {
+                OpenAlexAuthorIds = group.OpenAlexAuthorIds,
+                StartDate = request.StartDate,
+                EndDate = request.EndDate,
+                OpenAlexFieldIds = request.OpenAlexFieldIds,
+                OpenAlexSubFieldIds = request.OpenAlexSubFieldIds,
+                Types = request.Types,
+            };
+
+            var filters = await _filterBuilder.BuildAsync(searchRequest, cancellationToken);
+
+            var totalPublications = await GetResearchGroupPublicationsCountAsync(
+                filters,
+                cancellationToken
+            );
+
+            if (!totalPublications.HasValue)
+                return null;
+
+            var groupByAttribute = _openAlexResearcherGraphGroupByBuilder.Build(request.Mode);
+
+            var groups = await _openAlexClientService.GetAllGroupedAsync(
+                OpenAlexEntities.Works,
+                groupByAttribute,
+                false,
+                filters,
+                cancellationToken
+            );
+
+            cached = new OpenAlexResearchGroupGraphCacheDto
+            {
+                TotalPublications = totalPublications.Value,
+                Items = MapAuthorGraphItems(groups, request.Mode),
+            };
+
+            await _cacheService.SetAsync(
+                cacheKey,
+                cached,
+                OpenAlexConsts.ResearcherGraphExpiration
+            );
+        }
+
+        return new OpenAlexResearchGroupGraphDto
+        {
+            GroupKey = group.Key,
+            GroupName = group.Name,
+            ResearcherCount = group.OpenAlexAuthorIds.Count,
+            TotalPublications = cached.TotalPublications,
+            Mode = request.Mode,
+            Items = cached.Items,
+        };
+    }
+
     private async Task<OpenAlexResponse<OpenAlexWork>?> LoadFullWorksPageFromOpenAlexAsync(
         OpenAlexWorksSearchDto request,
         string cursor,
@@ -671,9 +959,14 @@ public class OpenAlexService
             .EndDate.ToNullableDateOnly(OpenAlexConsts.DateFormat)
             ?.ToString(OpenAlexConsts.DateFormat);
 
+        var authorIds = request.OpenAlexAuthorIds.NormalizeStringList(x => x.ExtractOpenAlexId());
+
         return new OpenAlexWorksCacheKeyDto
         {
-            OpenAlexAuthorId = request.OpenAlexAuthorId.ExtractOpenAlexId(),
+            OpenAlexAuthorId =
+                authorIds.Count == 0 ? request.OpenAlexAuthorId.ExtractOpenAlexId() : null,
+
+            OpenAlexAuthorIds = authorIds,
 
             FieldIds = request.OpenAlexFieldIds.NormalizeStringList(x =>
                 x.ExtractOpenAlexFieldId()
@@ -917,5 +1210,20 @@ public class OpenAlexService
                 .ToList();
 
         return items.ToList();
+    }
+
+    private async Task<int?> GetResearchGroupPublicationsCountAsync(
+        List<OpenAlexFilter> filters,
+        CancellationToken cancellationToken
+    )
+    {
+        var response = await _openAlexClientService.GetPageAsync<object>(
+            OpenAlexEntities.Works,
+            1,
+            filters,
+            cancellationToken: cancellationToken
+        );
+
+        return response?.Meta?.Count;
     }
 }

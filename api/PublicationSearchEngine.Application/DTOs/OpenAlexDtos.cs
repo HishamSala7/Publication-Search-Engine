@@ -179,6 +179,7 @@ public class AuthorTopicMainDto
 public class OpenAlexWorksSearchDto : SearchDto
 {
     public string? OpenAlexAuthorId { get; set; }
+    public List<string> OpenAlexAuthorIds { get; set; } = [];
     public string? Orcid { get; set; }
     public string? StartDate { get; set; }
     public string? EndDate { get; set; }
@@ -296,4 +297,37 @@ public class OpenAlexAuthorGraphItemDto
     public string Key { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;
     public long Count { get; set; }
+}
+
+public class OpenAlexInstitutionResearchersSearchDto : SearchDto
+{
+    public List<string> OpenAlexInstitutionIds { get; set; } = [];
+}
+
+public class OpenAlexResearchGroupsGraphSearchDto
+{
+    public List<OpenAlexResearchGroupDto> Groups { get; set; } = [];
+    public string? StartDate { get; set; }
+    public string? EndDate { get; set; }
+    public List<string> OpenAlexFieldIds { get; set; } = [];
+    public List<string> OpenAlexSubFieldIds { get; set; } = [];
+    public List<PublicationType> Types { get; set; } = [];
+    public OpenAlexGraphMode Mode { get; set; } = OpenAlexGraphMode.Year;
+}
+
+public class OpenAlexResearchGroupDto
+{
+    public string Key { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public List<string> OpenAlexAuthorIds { get; set; } = [];
+}
+
+public class OpenAlexResearchGroupGraphDto
+{
+    public string GroupKey { get; set; } = string.Empty;
+    public string GroupName { get; set; } = string.Empty;
+    public int ResearcherCount { get; set; }
+    public OpenAlexGraphMode Mode { get; set; }
+    public int TotalPublications { get; set; }
+    public List<OpenAlexAuthorGraphItemDto> Items { get; set; } = [];
 }

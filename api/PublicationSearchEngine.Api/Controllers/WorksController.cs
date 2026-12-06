@@ -88,4 +88,13 @@ public class WorksController : ControllerBase
     {
         return await _openAlexService.GetAuthorsGraphAsync(request, cancellationToken);
     }
+
+    [HttpPost("get-research-groups-graph")]
+    public async Task<Result<List<OpenAlexResearchGroupGraphDto>>> GetResearchGroupsGraphAsync(
+        [FromBody] OpenAlexResearchGroupsGraphSearchDto request,
+        CancellationToken cancellationToken
+    )
+    {
+        return await _openAlexService.GetResearchGroupsGraphAsync(request, cancellationToken);
+    }
 }

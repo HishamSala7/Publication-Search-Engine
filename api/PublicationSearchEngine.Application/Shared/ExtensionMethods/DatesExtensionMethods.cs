@@ -16,4 +16,15 @@ public static class DatesExtensionMethods
             ? value
             : null;
     }
+
+    public static bool TryNormalizeDate(
+        this string? date,
+        out DateOnly? normalizedDate,
+        string format = "d-M-yyyy"
+    )
+    {
+        normalizedDate = date?.Trim().ToNullableDateOnly(format);
+
+        return normalizedDate.HasValue;
+    }
 }

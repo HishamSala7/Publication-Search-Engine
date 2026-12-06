@@ -47,15 +47,26 @@ public class OpenAlexWorksFilterBuilder
         OpenAlexWorksSearchDto request
     )
     {
-        if (string.IsNullOrWhiteSpace(request.OpenAlexAuthorId))
+        var authorIds = request.OpenAlexAuthorIds.NormalizeStringList(x => x.ExtractOpenAlexId());
+
+        if (authorIds.Count == 0)
+        {
+            var authorId = request.OpenAlexAuthorId.ExtractOpenAlexId();
+
+            if (!string.IsNullOrWhiteSpace(authorId))
+                authorIds.Add(authorId);
+        }
+
+        if (authorIds.Count == 0)
             return;
 
-        var authorId = request.OpenAlexAuthorId.ExtractOpenAlexId();
-
-        if (string.IsNullOrWhiteSpace(authorId))
-            return;
-
-        filters.Add(new OpenAlexFilter { Attribute = "author.id", Value = authorId });
+        filters.Add(
+            new OpenAlexFilter
+            {
+                Attribute = "author.id",
+                Value = string.Join("|", authorIds.Distinct(StringComparer.OrdinalIgnoreCase)),
+            }
+        );
     }
 
     private static void AddFromPublicationDateFilter(

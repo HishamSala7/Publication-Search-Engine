@@ -103,5 +103,17 @@ namespace PublicationSearchEngine.Api.Controllers
                 cancellationToken
             );
         }
+
+        [HttpGet("institution-researchers")]
+        public async Task<Result<PagedResultDto<AuthorCandidate>>> GetInstitutionResearchersAsync(
+            [FromQuery] OpenAlexInstitutionResearchersSearchDto request,
+            CancellationToken cancellationToken
+        )
+        {
+            return await _openAlexService.GetInstitutionResearchersAsync(
+                request,
+                cancellationToken
+            );
+        }
     }
 }
